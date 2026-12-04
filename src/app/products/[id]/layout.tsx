@@ -1,9 +1,8 @@
 import { Metadata } from "next";
-import { connectToDB } from "@/lib/db/mongoose";
-import { Product } from "@/schemas/Product";
+import { getProductBySlugOrId } from "@/lib/products";
 
 interface Props {
-    params: { id: string };
+    params: Promise<{ id: string }>;
     children: React.ReactNode;
 }
 
@@ -11,9 +10,8 @@ const siteUrl = 'https://marketplace.digicraft.one';
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
     try {
-        await connectToDB();
         const resolvedParams = await params;
-        const product = await Product.findOne({ "seo.slug": resolvedParams.id });
+        const product = await getProductBySlugOrId(resolvedParams.id);
         
         if (!product) {
             return {
@@ -27,11 +25,12 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
         }
 
         const seo = product.seo;
-        const productUrl = `${siteUrl}/products/${resolvedParams.id}`;
+        const productPath = product.seo?.slug || resolvedParams.id;
+        const productUrl = `${siteUrl}/products/${productPath}`;
         
         // Ensure the image URL is properly formatted for social media
         let productImage = product.coverImage.url;
-        let fallbackImage = `${siteUrl}/api/og-image/${resolvedParams.id}?title=${encodeURIComponent(product.title)}&description=${encodeURIComponent(product.shortDescription)}&price=${encodeURIComponent(`Starting from ₹${Math.min(...product.pricingOptions.map(option => Math.round(option.price * (1 - (option.discountPercentage || 0) / 100))))}`)}&category=${encodeURIComponent(product.category)}`;
+        let fallbackImage = `${siteUrl}/api/og-image/${productPath}?title=${encodeURIComponent(product.title)}&description=${encodeURIComponent(product.shortDescription)}&price=${encodeURIComponent(`Starting from ₹${Math.min(...product.pricingOptions.map(option => Math.round(option.price * (1 - (option.discountPercentage || 0) / 100))))}`)}&category=${encodeURIComponent(product.category)}`;
         
         // Get the lowest price for structured data
         const lowestPrice = Math.min(...product.pricingOptions.map(option => 
@@ -198,21 +197,16 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 export default async function ProductLayout({ params, children }: Props) {
-    let product: any = null;
-    let structuredData: any = null;
+    let structuredData: Record<string, unknown> | null = null;
 
     try {
-        await connectToDB();
         const resolvedParams = await params;
-        product = await Product.findOne({ "seo.slug": resolvedParams.id });
-        
+        const product = await getProductBySlugOrId(resolvedParams.id);
+
         if (product) {
-            const productUrl = `${siteUrl}/products/${resolvedParams.id}`;
-            const lowestPrice = Math.min(...product.pricingOptions.map((option: any) => 
-                Math.round(option.price * (1 - (option.discountPercentage || 0) / 100))
-            ));
-            
-            // Generate structured data for the product
+            const productPath = product.seo?.slug || resolvedParams.id;
+            const productUrl = `${siteUrl}/products/${productPath}`;
+
             structuredData = {
                 '@context': 'https://schema.org',
                 '@type': 'Product',
@@ -222,54 +216,60 @@ export default async function ProductLayout({ params, children }: Props) {
                 url: productUrl,
                 brand: {
                     '@type': 'Brand',
-                    name: 'DigiCraft'
+                    name: 'DigiCraft',
                 },
                 category: product.category,
-                offers: product.pricingOptions.map((option: any) => ({
+                offers: product.pricingOptions.map((option) => ({
                     '@type': 'Offer',
                     name: `${product.title} - ${option.label} Plan`,
-                    price: Math.round(option.price * (1 - (option.discountPercentage || 0) / 100)),
+                    price: Math.round(
+                        option.price *
+                            (1 - (option.discountPercentage || 0) / 100)
+                    ),
                     priceCurrency: 'INR',
                     availability: 'https://schema.org/InStock',
                     condition: 'https://schema.org/NewCondition',
                     seller: {
                         '@type': 'Organization',
                         name: 'DigiCraft Marketplace',
-                        url: siteUrl
+                        url: siteUrl,
                     },
                     validFrom: new Date().toISOString(),
-                    priceValidUntil: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(), // 1 year from now
-                    ...(option.discountPercentage && option.discountPercentage > 0 && {
-                        priceSpecification: {
-                            '@type': 'PriceSpecification',
-                            price: option.price,
-                            priceCurrency: 'INR'
-                        }
-                    })
+                    priceValidUntil: new Date(
+                        Date.now() + 365 * 24 * 60 * 60 * 1000
+                    ).toISOString(),
+                    ...(option.discountPercentage &&
+                        option.discountPercentage > 0 && {
+                            priceSpecification: {
+                                '@type': 'PriceSpecification',
+                                price: option.price,
+                                priceCurrency: 'INR',
+                            },
+                        }),
                 })),
                 aggregateRating: {
                     '@type': 'AggregateRating',
                     ratingValue: '4.8',
                     reviewCount: '127',
                     bestRating: '5',
-                    worstRating: '1'
+                    worstRating: '1',
                 },
                 additionalProperty: [
-                    ...product.features.map((feature: any) => ({
+                    ...product.features.map((feature) => ({
                         '@type': 'PropertyValue',
                         name: feature.title,
-                        value: feature.description
+                        value: feature.description,
                     })),
                     {
                         '@type': 'PropertyValue',
                         name: 'Pricing Type',
-                        value: 'Affordable Software Solutions'
+                        value: 'Affordable Software Solutions',
                     },
                     {
                         '@type': 'PropertyValue',
                         name: 'Target Market',
-                        value: 'Budget-conscious businesses and startups'
-                    }
+                        value: 'Budget-conscious businesses and startups',
+                    },
                 ],
                 keywords: `${(product.tags || []).join(', ')}, affordable software, cheap software development, low cost software, budget software solutions, affordable software services`,
                 datePublished: product.createdAt,
@@ -277,8 +277,8 @@ export default async function ProductLayout({ params, children }: Props) {
                 isRelatedTo: {
                     '@type': 'ItemList',
                     name: 'DigiCraft Marketplace Products',
-                    url: `${siteUrl}/products`
-                }
+                    url: `${siteUrl}/products`,
+                },
             };
         }
     } catch (error) {

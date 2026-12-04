@@ -1,11 +1,16 @@
 import { ApiResponse } from "./apiResponse";
 
-const DEFAULT_BASE_URL = `${process.env.NEXT_PUBLIC_BASE_URL || ""}/api`;
+function getDefaultBaseUrl() {
+    // In the browser always hit the current origin. Absolute NEXT_PUBLIC_BASE_URL
+    // breaks local/prod mismatches and some hard-refresh cases.
+    if (typeof window !== "undefined") return "/api";
+    return `${process.env.NEXT_PUBLIC_BASE_URL || ""}/api`;
+}
 
 export async function fetchAPI<T>(
     path: string,
     options: RequestInit = {},
-    baseUrl: string = DEFAULT_BASE_URL
+    baseUrl: string = getDefaultBaseUrl()
 ): Promise<T> {
     try {
         const url = `${baseUrl}${path}`;
