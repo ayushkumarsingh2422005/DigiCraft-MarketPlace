@@ -1,7 +1,12 @@
 import { connectToDB } from "@/lib/db/mongoose";
 import type { Product as ProductType } from "@/lib/types";
+import { Category } from "@/schemas/Category";
 import { Product } from "@/schemas/Product";
 import { Types } from "mongoose";
+
+// Ensure Category is registered before Product.populate("categories") runs
+// (Next.js serverless bundles can omit models that are only referenced by name).
+void Category;
 
 function toClientProduct(doc: {
     toObject: () => Record<string, unknown>;
